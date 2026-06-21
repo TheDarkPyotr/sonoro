@@ -1,9 +1,10 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Icon from './Icon.jsx';
-import Cover from './Cover.jsx';
+import Art from './Art.jsx';
 import { usePlayer } from '../player.jsx';
-import { songs, albums, artists, artistName } from '../data.js';
+import { useSearch } from '../hooks/useSearch.js';
+import { library, imageUrl } from '../api/library.js';
 
 export default function TopBar() {
   const nav = useNavigate();
@@ -11,18 +12,14 @@ export default function TopBar() {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const wrap = useRef(null);
+  
+  const { data, loading, error } = useSearch(q, { limit: 5 });
 
   useEffect(() => {
     const onClick = (e) => { if (wrap.current && !wrap.current.contains(e.target)) setOpen(false); };
     window.addEventListener('mousedown', onClick);
     return () => window.removeEventListener('mousedown', onClick);
   }, []);
-
-  const query = q.trim().toLowerCase();
-  const songHits = query ? songs.filter((s) => s.title.toLowerCase().includes(query) || artistName(s.artistId).toLowerCase().includes(query)).slice(0, 4) : [];
-  const albumHits = query ? albums.filter((a) => a.title.toLowerCase().includes(query)).slice(0, 3) : [];
-  const artistHits = query ? artists.filter((a) => a.name.toLowerCase().includes(query)).slice(0, 3) : [];
-  const hasResults = songHits.length || albumHits.length || artistHits.length;
 
   const goFull = () => {
     if (!q.trim()) return;
@@ -34,6 +31,9 @@ export default function TopBar() {
     else if (e.key === 'Escape') setOpen(false);
   };
   const pick = (fn) => { fn(); setOpen(false); };
+
+  const query = q.trim();
+  const hasResults = data && (data.artists.length || data.albums.length || data.tracks.length || data.playlists.length);
 
   return (
     <div className="home-top">
@@ -52,37 +52,40 @@ export default function TopBar() {
           <button className="home-search__lib" title="Open search" onClick={(e) => { e.stopPropagation(); goFull(); }}><Icon name="grid" size={17} /></button>
         </div>
 
-        {open && query && (
+        {open && query.length >= 2 && (
           <div className="search-pop">
-            {!hasResults && <div className="search-pop__empty">No matches for “{q.trim()}”. Press Enter to search everything.</div>}
+            {loading && <div className="search-pop__item">Searching...</div>}
+            {error && <div className="search-pop__item">Error searching: {error.message}</div>}
+            
+            {!loading && !error && !hasResults && <div className="search-pop__empty">No matches for “{query}”. Press Enter to search everything.</div>}
 
-            {songHits.length > 0 && <div className="search-pop__label">Songs</div>}
-            {songHits.map((s) => (
-              <button key={s.id} className="search-pop__item" onClick={() => pick(() => playTrack(s.id, songHits.map((x) => x.id)))}>
-                <Cover seed={s.title} round={6} style={{ width: 36, height: 36 }} />
+            {data?.tracks.length > 0 && <div className="search-pop__label">Songs</div>}
+            {data?.tracks.map((s) => (
+              <button key={s.id} className="search-pop__item" onClick={() => pick(() => playTrack(s.id, data.tracks))}>
+                <Art src={s.hasPrimaryImage ? imageUrl(s.id) : null} alt={s.name} round={6} style={{ width: 36, height: 36 }} />
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="search-pop__title">{s.title}</div>
-                  <div className="search-pop__sub">{artistName(s.artistId)}</div>
+                  <div className="search-pop__title">{s.name}</div>
+                  <div className="search-pop__sub">{s.artistName}</div>
                 </div>
                 <Icon name="play" size={14} style={{ color: 'var(--acc)' }} />
               </button>
             ))}
 
-            {albumHits.length > 0 && <div className="search-pop__label">Albums</div>}
-            {albumHits.map((a) => (
+            {data?.albums.length > 0 && <div className="search-pop__label">Albums</div>}
+            {data?.albums.map((a) => (
               <button key={a.id} className="search-pop__item" onClick={() => pick(() => nav(`/album/${a.id}`))}>
-                <Cover seed={a.seed} round={6} style={{ width: 36, height: 36 }} />
+                <Art src={a.hasPrimaryImage ? imageUrl(a.id) : null} alt={a.name} round={6} style={{ width: 36, height: 36 }} />
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="search-pop__title">{a.title}</div>
-                  <div className="search-pop__sub">Album · {artistName(a.artistId)}</div>
+                  <div className="search-pop__title">{a.name}</div>
+                  <div className="search-pop__sub">Album · {a.artistName}</div>
                 </div>
               </button>
             ))}
 
-            {artistHits.length > 0 && <div className="search-pop__label">Artists</div>}
-            {artistHits.map((a) => (
+            {data?.artists.length > 0 && <div className="search-pop__label">Artists</div>}
+            {data?.artists.map((a) => (
               <button key={a.id} className="search-pop__item" onClick={() => pick(() => nav(`/artist/${a.id}`))}>
-                <Cover seed={a.seed} kind="artist" round={999} style={{ width: 36, height: 36, borderRadius: '50%' }} />
+                <Art src={a.hasPrimaryImage ? imageUrl(a.id) : null} alt={a.name} round={999} style={{ width: 36, height: 36, borderRadius: '50%' }} />
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div className="search-pop__title">{a.name}</div>
                   <div className="search-pop__sub">Artist</div>
@@ -90,9 +93,22 @@ export default function TopBar() {
               </button>
             ))}
 
-            <button className="search-pop__foot" onClick={goFull}>
-              <Icon name="search" size={13} /> See all results for “{q.trim()}” <span style={{ marginLeft: 'auto', opacity: 0.7 }}>Enter ↵</span>
-            </button>
+            {data?.playlists.length > 0 && <div className="search-pop__label">Playlists</div>}
+            {data?.playlists.map((p) => (
+              <button key={p.id} className="search-pop__item" onClick={() => pick(() => nav(`/playlist/${p.id}`))}>
+                <Art src={p.hasPrimaryImage ? imageUrl(p.id) : null} alt={p.name} round={6} style={{ width: 36, height: 36 }} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div className="search-pop__title">{p.name}</div>
+                  <div className="search-pop__sub">Playlist · {p.trackCount} tracks</div>
+                </div>
+              </button>
+            ))}
+
+            {hasResults && (
+              <button className="search-pop__foot" onClick={goFull}>
+                <Icon name="search" size={13} /> See all results for “{query}” <span style={{ marginLeft: 'auto', opacity: 0.7 }}>Enter ↵</span>
+              </button>
+            )}
           </div>
         )}
       </div>

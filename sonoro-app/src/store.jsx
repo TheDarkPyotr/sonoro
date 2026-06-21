@@ -1,6 +1,18 @@
 import { createContext, useContext, useState, useEffect, useCallback } from 'react';
 
-const Ctx = createContext(null);
+// A fully-functional no-op default so store consumers (e.g. the player, favorite buttons)
+// work when rendered outside a StoreProvider — chiefly in isolated unit tests. The real
+// provider in main.jsx always supplies the live value in the running app.
+const DEFAULT_STORE = {
+  theme: 'sonoro', setTheme: () => {},
+  folders: [], addFolder: () => {}, renameFolder: () => {},
+  playlistsVersion: 0, bumpPlaylists: () => {},
+  favoritesVersion: 0, bumpFavorites: () => {},
+  editor: { open: false, mode: null, playlistId: null },
+  openPlaylistEditor: () => {}, openAddTracks: () => {}, closeEditor: () => {},
+};
+
+const Ctx = createContext(DEFAULT_STORE);
 const THEME_KEY = 'sonoro_theme';
 
 export function StoreProvider({ children }) {
@@ -21,58 +33,44 @@ export function StoreProvider({ children }) {
     setFolders((f) => f.map((x) => (x.id === id ? { ...x, name } : x)));
   }, []);
 
-  // ---- user-created playlists ----
-  const [userPlaylists, setUserPlaylists] = useState([]);
-  // tracks the user added to ANY playlist (library or user), keyed by playlist id
-  const [extraTracks, setExtraTracks] = useState({});
+  // ---- playlists changed signal (feature 004) ----
+  // Bumped after any create/delete so playlist-list consumers (the sidebar) refetch the
+  // real server state. Playlists themselves live on Jellyfin — no mock store here.
+  const [playlistsVersion, setPlaylistsVersion] = useState(0);
+  const bumpPlaylists = useCallback(() => setPlaylistsVersion((v) => v + 1), []);
 
-  const addTrackToPlaylist = useCallback((pid, tid) => {
-    setUserPlaylists((ps) => ps.map((p) => (p.id === pid
-      ? { ...p, trackIds: [...new Set([...p.trackIds, tid])] } : p)));
-    setExtraTracks((m) => ({ ...m, [pid]: [...new Set([...(m[pid] || []), tid])] }));
-  }, []);
+  // ---- favorites changed signal (feature 006) ----
+  // Bumped after any like/unlike (player bar, track rows, the Liked Songs page) so the
+  // "Liked Songs" smart playlist and its sidebar count refetch the real server state.
+  const [favoritesVersion, setFavoritesVersion] = useState(0);
+  const bumpFavorites = useCallback(() => setFavoritesVersion((v) => v + 1), []);
 
-  const createPlaylistWithTrack = useCallback((tid, folderId = null, name) => {
-    const id = 'up' + Date.now();
-    setUserPlaylists((p) => [{ id, name: name || 'New Playlist', title: name || 'New Playlist', desc: '', seed: 'np' + id, owner: 'Alex', folderId, trackIds: tid ? [tid] : [] }, ...p]);
-    return id;
-  }, []);
+  // ---- in-place playlist editor (feature 004) ----
+  // `mode: 'create'` builds a new playlist; `mode: 'edit'` adds tracks to `playlistId`.
+  // The editor owns its own draft state; the store only tracks open/mode/target.
+  const [editor, setEditor] = useState({ open: false, mode: null, playlistId: null });
 
-  // ---- in-place playlist editor ----
-  const [editor, setEditor] = useState({ open: false });
-  const [draft, setDraft] = useState(null);
-
-  const openPlaylistEditor = useCallback(() => {
-    setDraft({ name: 'My Playlist', desc: '', seed: 'np' + Date.now(), trackIds: [] });
-    setEditor({ open: true });
-  }, []);
-  const closeEditor = useCallback(() => setEditor({ open: false }), []);
-  const updateDraft = useCallback((patch) => setDraft((d) => ({ ...d, ...patch })), []);
-  const toggleDraftTrack = useCallback((id) => {
-    setDraft((d) => ({
-      ...d,
-      trackIds: d.trackIds.includes(id) ? d.trackIds.filter((x) => x !== id) : [...d.trackIds, id],
-    }));
-  }, []);
-  const addAlbumToDraft = useCallback((trackIds) => {
-    setDraft((d) => ({ ...d, trackIds: [...new Set([...d.trackIds, ...trackIds])] }));
-  }, []);
-  const savePlaylist = useCallback(() => {
-    setUserPlaylists((p) => [{ ...draft, id: 'up' + Date.now(), owner: 'Alex' }, ...p]);
-    setEditor({ open: false });
-  }, [draft]);
+  const openPlaylistEditor = useCallback(
+    () => setEditor({ open: true, mode: 'create', playlistId: null }),
+    [],
+  );
+  const openAddTracks = useCallback(
+    (playlistId) => setEditor({ open: true, mode: 'edit', playlistId }),
+    [],
+  );
+  const closeEditor = useCallback(
+    () => setEditor({ open: false, mode: null, playlistId: null }),
+    [],
+  );
 
   const value = {
     theme, setTheme,
     folders, addFolder, renameFolder,
-    userPlaylists, extraTracks, addTrackToPlaylist, createPlaylistWithTrack,
-    editor, draft, openPlaylistEditor, closeEditor, updateDraft, toggleDraftTrack, addAlbumToDraft, savePlaylist,
+    playlistsVersion, bumpPlaylists,
+    favoritesVersion, bumpFavorites,
+    editor, openPlaylistEditor, openAddTracks, closeEditor,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
-export const useStore = () => {
-  const ctx = useContext(Ctx);
-  if (!ctx) throw new Error('useStore must be used within StoreProvider');
-  return ctx;
-};
+export const useStore = () => useContext(Ctx);

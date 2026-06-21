@@ -1,20 +1,19 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
-import { usePexelsImage } from '../pexels.js';
 
 // Empty-state Home — same cinematic-spotlight language (full-bleed dark hero,
 // striped texture, lime accent, big display type) but for a fresh/empty library.
+// Self-contained: the cinematic look comes from the gradient + texture layers below,
+// with no external image fetch or mock catalog dependency (Principle II, FR-010, SC-005).
 export default function HomeEmpty({ previewing, onExit }) {
   const nav = useNavigate();
   const { openPlaylistEditor } = useStore();
-  const bg = usePexelsImage('bg', 'home-empty', 'large2x') || '/img/spiral.jpg';
 
   return (
     <div>
       {/* full-bleed cinematic hero — empty */}
       <div style={{ position: 'relative', minHeight: 460, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <div style={{ position: 'absolute', inset: 0, backgroundImage: `url(${bg})`, backgroundSize: 'cover', backgroundPosition: 'center', opacity: 0.5 }} />
         <div style={{ position: 'absolute', inset: 0, background: 'radial-gradient(90% 90% at 50% 0%, rgba(29,33,16,0.6) 0%, var(--bg) 68%)' }} />
         <div style={{ position: 'absolute', inset: 0, background: 'repeating-linear-gradient(120deg, rgba(255,255,255,0.015), rgba(255,255,255,0.015) 22px, transparent 22px, transparent 44px)' }} />
         <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(0deg, var(--bg) 3%, transparent 55%)' }} />

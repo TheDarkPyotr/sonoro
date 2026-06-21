@@ -4,10 +4,13 @@ import TopBar from './TopBar.jsx';
 import PlayerBar from './PlayerBar.jsx';
 import QueueDrawer from './QueueDrawer.jsx';
 import PlaylistEditor from '../pages/PlaylistEditor.jsx';
+import NowPlaying from '../pages/NowPlaying.jsx';
 import { useStore } from '../store.jsx';
+import { usePlayer } from '../player.jsx';
 
 export default function Layout() {
   const { editor } = useStore();
+  const { fullscreen } = usePlayer();
   return (
     <div className="app-shell">
       <SidebarRail />
@@ -18,9 +21,12 @@ export default function Layout() {
           <div style={{ display: editor.open ? 'none' : 'block' }}><Outlet /></div>
           {editor.open && <PlaylistEditor />}
         </div>
-        <PlayerBar />
       </div>
       <QueueDrawer />
+      {/* Full-width bar pinned to the bottom, above the sidebar and queue panel. */}
+      <PlayerBar />
+      {/* Full-screen player as an in-place overlay (no route change → no page remount). */}
+      {fullscreen && <NowPlaying />}
     </div>
   );
 }

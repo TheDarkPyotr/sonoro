@@ -1,4 +1,5 @@
 import { Routes, Route } from 'react-router-dom';
+import ProtectedRoute from './auth/ProtectedRoute.jsx';
 import Layout from './components/Layout.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import Login from './pages/Login.jsx';
@@ -10,7 +11,6 @@ import Playlist from './pages/Playlist.jsx';
 import Favorites from './pages/Favorites.jsx';
 import Search from './pages/Search.jsx';
 import Settings from './pages/Settings.jsx';
-import NowPlaying from './pages/NowPlaying.jsx';
 
 export default function App() {
   return (
@@ -19,19 +19,21 @@ export default function App() {
       <Route path="/onboarding" element={<Onboarding />} />
       <Route path="/login" element={<Login />} />
 
-      {/* Full-screen player — no app shell */}
-      <Route path="/now-playing" element={<NowPlaying />} />
-
-      {/* Main app — sidebar + persistent player bar */}
-      <Route element={<Layout />}>
-        <Route path="/" element={<Home />} />
-        <Route path="/music" element={<Music />} />
-        <Route path="/album/:id" element={<Album />} />
-        <Route path="/artist/:id" element={<Artist />} />
-        <Route path="/playlist/:id" element={<Playlist />} />
-        <Route path="/favorites" element={<Favorites />} />
-        <Route path="/search" element={<Search />} />
-        <Route path="/settings" element={<Settings />} />
+      {/* Everything below requires an authenticated session (FR-008). */}
+      <Route element={<ProtectedRoute />}>
+        {/* Main app — sidebar + persistent player bar. The full-screen player is an
+            in-place overlay rendered by Layout (player state), not a route, so toggling
+            it never remounts the page underneath. */}
+        <Route element={<Layout />}>
+          <Route path="/" element={<Home />} />
+          <Route path="/music" element={<Music />} />
+          <Route path="/album/:id" element={<Album />} />
+          <Route path="/artist/:id" element={<Artist />} />
+          <Route path="/playlist/:id" element={<Playlist />} />
+          <Route path="/favorites" element={<Favorites />} />
+          <Route path="/search" element={<Search />} />
+          <Route path="/settings" element={<Settings />} />
+        </Route>
       </Route>
     </Routes>
   );

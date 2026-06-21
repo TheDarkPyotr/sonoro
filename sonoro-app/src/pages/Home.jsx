@@ -1,22 +1,25 @@
-import { Link, useNavigate } from 'react-router-dom';
-import { useState, useRef } from 'react';
+import { Link } from 'react-router-dom';
+import { useMemo, useRef } from 'react';
 import Icon from '../components/Icon.jsx';
-import Cover from '../components/Cover.jsx';
-import AlbumCard from '../components/AlbumCard.jsx';
+import Art from '../components/Art.jsx';
+import { AlbumCard, ArtistCard, FeatureCard } from '../components/MediaCard.jsx';
+import { FavoriteButton } from '../components/FavoriteButton.jsx';
+import { ArtistLink } from '../components/EntityLink.jsx';
+import { library, imageUrl } from '../api/library.js';
+import { playlists as playlistsApi } from '../api/playlists.js';
 import { usePlayer } from '../player.jsx';
-import { useStore } from '../store.jsx';
-import { usePexelsImage } from '../pexels.js';
+import { useAsync } from '../hooks/useAsync.js';
+import { Loading, ErrorState } from '../components/AsyncState.jsx';
 import HomeEmpty from './HomeEmpty.jsx';
-import { albums, playlists, artists, mostPlayed, newlyAdded, recentlyReleased, artistName } from '../data.js';
 
-const FILTERS = ['All', 'Music', 'Podcasts'];
+const ROW = 16; // items fetched per discovery row
 
-// Horizontal carousel row with arrow navigation + smooth sliding.
-// `w` is the per-item width (px); children are laid out in a scroll track.
+// Horizontal carousel row with arrow navigation. `w` is the per-item width (px).
 function Section({ title, sub, children, w = 184 }) {
   const trackRef = useRef(null);
   const scrollBy = (dir) => {
-    const el = trackRef.current; if (!el) return;
+    const el = trackRef.current;
+    if (!el) return;
     const amount = Math.max(el.clientWidth * 0.8, (w + 18) * 2);
     el.scrollBy({ left: dir * amount, behavior: 'smooth' });
   };
@@ -30,168 +33,182 @@ function Section({ title, sub, children, w = 184 }) {
         <div className="caro__nav">
           <button className="caro__btn" aria-label="Previous" onClick={() => scrollBy(-1)}><Icon name="chevronLeft" size={18} /></button>
           <button className="caro__btn" aria-label="Next" onClick={() => scrollBy(1)}><Icon name="chevronRight" size={18} /></button>
-          <span className="see-all" style={{ marginLeft: 8 }}>Show all</span>
+          <Link className="see-all" style={{ marginLeft: 8 }} to="/music">Show all</Link>
         </div>
       </div>
       <div className="caro__track" ref={trackRef}>
-        {Array.isArray(children)
-          ? children.map((c, i) => <div className="caro__cell" style={{ width: w }} key={i}>{c}</div>)
-          : <div className="caro__cell" style={{ width: w }}>{children}</div>}
+        {children.map((c, i) => <div className="caro__cell" style={{ width: w }} key={i}>{c}</div>)}
       </div>
     </div>
   );
 }
 
-function ArtistCard({ artist }) {
-  const { playQueue } = usePlayer();
-  return (
-    <Link className="card artist-card" to={`/artist/${artist.id}`}>
-      <div className="card__art">
-        <Cover seed={artist.seed} kind="artist" round={999} style={{ borderRadius: '50%' }} />
-        <button className="play-btn card__play" onClick={(e) => { e.preventDefault(); playQueue(albums.find((a) => a.artistId === artist.id)?.trackIds || albums[0].trackIds, 0); }}>
-          <Icon name="play" size={16} />
-        </button>
-      </div>
-      <div className="card__title" style={{ textAlign: 'center' }}>{artist.name}</div>
-      <div className="card__sub" style={{ textAlign: 'center' }}>Artist</div>
-    </Link>
-  );
+// Fetch all five discovery rows + the user's playlists for quick tiles. allSettled so one
+// failed row doesn't blank the page (FR-013); a hard error only when every row fails.
+function loadHome() {
+  return Promise.allSettled([
+    library.listAlbums({ sort: 'mostPlayed', limit: ROW }),
+    library.listAlbums({ sort: 'random', limit: ROW }),
+    library.listAlbums({ sort: 'newlyAdded', limit: ROW }),
+    library.listAlbums({ sort: 'recentlyReleased', limit: ROW }),
+    library.listArtists({ sort: 'random', limit: ROW }),
+    playlistsApi.list(),
+  ]).then((r) => {
+    const ok = (i) => (r[i].status === 'fulfilled' ? r[i].value : null);
+    const rows = [ok(0), ok(1), ok(2), ok(3), ok(4)];
+    if (rows.every((x) => x === null)) throw r[0].reason; // server unreachable
+    const page = (v) => v ?? { items: [], total: 0 };
+    return {
+      mostPlayed: page(ok(0)),
+      explore: page(ok(1)),
+      newlyAdded: page(ok(2)),
+      recentlyReleased: page(ok(3)),
+      artists: page(ok(4)),
+      playlists: ok(5)?.items ?? [],
+    };
+  });
 }
 
-// Spotify-style big feature card: header (thumb + title + type) over a full-bleed cover
-function FeatureCard({ album, kind = 'Album' }) {
-  const { playQueue } = usePlayer();
-  return (
-    <Link className="feat" to={`/album/${album.id}`}>
-      <div className="feat__art"><Cover seed={album.seed} round={0} style={{ width: '100%', height: '100%' }} /></div>
-      <div className="feat__scrim" />
-      <div className="feat__head">
-        <Cover seed={album.seed} round={6} style={{ width: 54, height: 54, flexShrink: 0 }} />
-        <div className="feat__info">
-          <div className="feat__title">{album.title}</div>
-          <div className="feat__meta"><span>{kind}</span> · {artistName(album.artistId)}</div>
-        </div>
-      </div>
-      <button className="play-btn feat__play" onClick={(e) => { e.preventDefault(); playQueue(album.trackIds, 0); }}><Icon name="play" size={18} /></button>
-    </Link>
-  );
-}
-
+// Home / Discover — a cinematic spotlight + five distinct rows built from the real library
+// (FR-001..FR-013, US1/US2/US3). No mock catalog content (Principle II).
 export default function Home() {
-  const nav = useNavigate();
-  const { playQueue } = usePlayer();
-  const { userPlaylists } = useStore();
-  const [filter, setFilter] = useState('All');
-  const [emptyPreview, setEmptyPreview] = useState(false);
-  const heroBg = usePexelsImage('header', 'home-hero', 'large2x') || '/img/curves.jpg';
+  const { playTracks } = usePlayer();
+  const { loading, error, data, retry } = useAsync(loadHome, []);
 
-  const libraryEmpty = albums.length === 0 && playlists.length === 0 && userPlaylists.length === 0;
-  if (emptyPreview || libraryEmpty) {
-    return <HomeEmpty previewing={emptyPreview} onExit={() => setEmptyPreview(false)} />;
-  }
+  // Rotating spotlight: re-picked on every Home mount (no persistence) from the random pool,
+  // so it generally differs across visits (FR-005, SC-002). Stable within a mount.
+  const feature = useMemo(() => {
+    if (!data) return null;
+    const fromArtists = data.artists.items.length > 0;
+    const pool = fromArtists ? data.artists.items : data.explore.items;
+    if (!pool.length) return null;
+    const item = pool[Math.floor(Math.random() * pool.length)];
+    return { item, kind: fromArtists ? 'artist' : 'album' };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data]);
 
-  // quick-access tiles: Liked Songs + playlists + a couple albums (8 total)
-  const tilePlaylists = [...userPlaylists, ...playlists];
+  if (loading) return <Loading label="Loading your library…" />;
+  if (error) return <ErrorState error={error} onRetry={retry} />;
+
+  const { mostPlayed, explore, newlyAdded, recentlyReleased, artists, playlists } = data;
+  const rowsEmpty = [mostPlayed, explore, newlyAdded, recentlyReleased, artists].every((p) => p.items.length === 0);
+  if (rowsEmpty && playlists.length === 0) return <HomeEmpty />;
+
+  // Resolve an album/artist to its tracks and start playback via the shared player (FR-007).
+  const playAlbum = async (album) => {
+    try {
+      const a = await library.getAlbum(album.id);
+      if (a.tracks?.length) playTracks(a.tracks, 0);
+    } catch { /* graceful: do nothing on failure */ }
+  };
+  const playArtist = async (artist) => {
+    try {
+      const a = await library.getArtist(artist.id);
+      if (a.albums?.[0]) await playAlbum(a.albums[0]);
+    } catch { /* ignore */ }
+  };
+  const playFeature = () => {
+    if (!feature) return;
+    return feature.kind === 'album' ? playAlbum(feature.item) : playArtist(feature.item);
+  };
+
+  const featureBg = feature?.item.hasPrimaryImage ? imageUrl(feature.item.id, { maxWidth: 1200 }) : null;
+  const featureTo = feature ? (feature.kind === 'album' ? `/album/${feature.item.id}` : `/artist/${feature.item.id}`) : '#';
+
+  // Quick-access tiles: Liked Songs + playlists + recent albums (8 total).
   const quickTiles = [
     { id: 'liked', title: 'Liked Songs', to: '/favorites', liked: true },
-    ...tilePlaylists.map((p) => ({ id: p.id, title: p.title, to: `/playlist/${p.id}`, seed: p.seed })),
-    ...albums.map((a) => ({ id: a.id, title: a.title, to: `/album/${a.id}`, seed: a.seed })),
+    ...playlists.map((p) => ({ id: p.id, title: p.name, to: `/playlist/${p.id}`, hasPrimaryImage: p.hasPrimaryImage })),
+    ...newlyAdded.items.map((a) => ({ id: a.id, title: a.name, to: `/album/${a.id}`, hasPrimaryImage: a.hasPrimaryImage })),
   ].slice(0, 8);
 
   return (
     <div>
       <div className="page" style={{ paddingTop: 18 }}>
-        {/* featured hero — Cinematic Spotlight (variant C) */}
-        <div className="spotlight">
-          <div className="spotlight__bg" style={{ backgroundImage: `url(${heroBg})` }} />
-          <div className="spotlight__veil" />
-          <div className="spotlight__top">
-            <button className="spotlight__fav" title="Save artist"><Icon name="heart" size={18} /></button>
-          </div>
-          <div className="spotlight__body">
-            <div className="eyebrow" style={{ marginBottom: 12 }}>Artist of the week</div>
-            <h1 className="display spotlight__title">{artists[0].name}</h1>
-            <div className="spotlight__sub">{albums[0].title} · new EP out now</div>
-            <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginTop: 20 }}>
-              <button className="play-btn spotlight__play" onClick={() => playQueue(albums[0].trackIds, 0)}><Icon name="play" size={20} /></button>
-              <Link className="btn btn--ghost" style={{ padding: '13px 24px' }} to={`/artist/${artists[0].id}`}>View artist</Link>
+        {feature && (
+          <div className="spotlight">
+            {featureBg && <div className="spotlight__bg" style={{ backgroundImage: `url(${featureBg})` }} />}
+            <div className="spotlight__veil" />
+            <div className="spotlight__top">
+              <FavoriteButton id={feature.item.id} isFavorite={feature.item.isFavorite} kind={feature.kind} className="spotlight__fav" />
             </div>
-          </div>
-        </div>
-
-        {/* filter chips */}
-        <div style={{ display: 'flex', gap: 10, marginBottom: 22, alignItems: 'center' }}>
-          {FILTERS.map((f) => <button key={f} className={'chip' + (filter === f ? ' chip--active' : '')} onClick={() => setFilter(f)}>{f}</button>)}
-          <button className="chip" style={{ marginLeft: 'auto' }} onClick={() => setEmptyPreview(true)} title="Preview the empty-library state">
-            <Icon name="compass" size={13} /> Preview empty state
-          </button>
-        </div>
-
-        {/* quick-access tile grid (personal playlists / most played on top) */}
-        {filter === 'Music' ? (
-          <>
-            <div className="section-head" style={{ marginTop: 4 }}>
-              <div>
-                <div className="mono" style={{ fontSize: 10.5, letterSpacing: '0.18em', color: 'var(--faint)', textTransform: 'uppercase', marginBottom: 4 }}>New music</div>
-                <h2 className="section-title">Recently released</h2>
+            <div className="spotlight__body">
+              <div className="eyebrow" style={{ marginBottom: 12 }}>From your library</div>
+              <h1 className="display spotlight__title">{feature.item.name}</h1>
+              <div className="spotlight__sub">
+                {feature.kind === 'album'
+                  ? <ArtistLink id={feature.item.artistId} name={feature.item.artistName} fallback="Album" className="link-sub" />
+                  : 'Artist'}
               </div>
-              <span className="see-all">Show all</span>
+              <div style={{ display: 'flex', gap: 14, alignItems: 'center', marginTop: 20 }}>
+                <button className="play-btn spotlight__play" aria-label={`Play ${feature.item.name}`} onClick={playFeature}><Icon name="play" size={20} /></button>
+                <Link className="btn btn--ghost" style={{ padding: '13px 24px' }} to={featureTo}>{feature.kind === 'album' ? 'View album' : 'View artist'}</Link>
+              </div>
             </div>
-            <div className="feat-grid">
-              {recentlyReleased().map((a, i) => <FeatureCard key={a.id} album={a} kind={i % 3 === 0 ? 'Single' : 'Album'} />)}
-            </div>
-          </>
-        ) : (
-        <div className="qtiles">
-          {quickTiles.map((t) => (
-            <Link key={t.id} to={t.to} className="qtile">
-              {t.liked ? (
-                <div className="qtile__art qtile__art--liked"><Icon name="heartFill" size={22} /></div>
-              ) : (
-                <Cover seed={t.seed} round={0} className="qtile__art" />
-              )}
-              <span className="qtile__title">{t.title}</span>
-              <button className="play-btn qtile__play" onClick={(e) => { e.preventDefault(); nav(t.to); }}><Icon name="play" size={15} /></button>
-            </Link>
-          ))}
-        </div>
+          </div>
         )}
 
-        {/* Made for you */}
-        <Section title="Luca Pinta" sub="Made for you" w={184}>
-          {[...mostPlayed(), ...mostPlayed()].map((a, i) => <AlbumCard key={a.id + '-' + i} album={a} sub="Daily Mix" />)}
-        </Section>
+        {quickTiles.length > 1 && (
+          <div className="qtiles">
+            {quickTiles.map((t) => (
+              <Link key={t.id} to={t.to} className="qtile">
+                {t.liked ? (
+                  <div className="qtile__art qtile__art--liked"><Icon name="heartFill" size={22} /></div>
+                ) : (
+                  <Art src={t.hasPrimaryImage ? imageUrl(t.id, { maxWidth: 120 }) : null} alt={t.title} round={0} className="qtile__art" />
+                )}
+                <span className="qtile__title">{t.title}</span>
+              </Link>
+            ))}
+          </div>
+        )}
 
-        {/* Recommended artists (round) */}
-        <Section title="Recommended artists" sub="Based on your listening" w={160}>
-          {[...artists, ...artists].map((a, i) => <ArtistCard key={a.id + '-' + i} artist={a} />)}
-        </Section>
+        {mostPlayed.items.length > 0 && (
+          <Section title="Most played" w={184}>
+            {mostPlayed.items.map((a) => <AlbumCard key={a.id} album={a} onPlay={playAlbum} />)}
+          </Section>
+        )}
 
-        {/* Most played */}
-        <Section title="Most played" w={184}>
-          {[...mostPlayed(), ...mostPlayed()].map((a, i) => <AlbumCard key={a.id + '-' + i} album={a} />)}
-        </Section>
+        {artists.items.length > 0 && (
+          <Section title="Recommended artists" sub="Based on your listening" w={160}>
+            {artists.items.map((a) => <ArtistCard key={a.id} artist={a} onPlay={playArtist} />)}
+          </Section>
+        )}
 
-        {/* Explore from your library */}
-        <Section title="Explore from your library" w={184}>
-          {[...tilePlaylists.map((p) => (
-            <Link key={p.id} className="card" to={`/playlist/${p.id}`}>
-              <div className="card__art"><Cover seed={p.seed} kind="playlist" /></div>
-              <div className="card__title">{p.title}</div>
-              <div className="card__sub">{p.trackIds.length} tracks</div>
-            </Link>
-          )), ...albums.map((a) => <AlbumCard key={'x' + a.id} album={a} sub="Album" />)]}
-        </Section>
+        {newlyAdded.items.length > 0 && (
+          <Section title="Newly added releases" sub="New music" w={184}>
+            {newlyAdded.items.map((a) => <AlbumCard key={a.id} album={a} sub={a.year ? String(a.year) : undefined} onPlay={playAlbum} />)}
+          </Section>
+        )}
 
-        {/* Newly added */}
-        <Section title="Newly added releases" w={184}>
-          {[...newlyAdded(), ...newlyAdded()].map((a, i) => <AlbumCard key={a.id + '-' + i} album={a} sub={`${a.year}`} />)}
-        </Section>
+        {recentlyReleased.items.length > 0 && (
+          recentlyReleased.items.length >= 3 ? (
+            <>
+              <div className="section-head">
+                <div>
+                  <div className="mono" style={{ fontSize: 10.5, letterSpacing: '0.18em', color: 'var(--faint)', textTransform: 'uppercase', marginBottom: 4 }}>New music</div>
+                  <h2 className="section-title">Recently released</h2>
+                </div>
+                <Link className="see-all" to="/music">Show all</Link>
+              </div>
+              <div className="feat-grid">
+                {recentlyReleased.items.slice(0, 6).map((a, i) => (
+                  <FeatureCard key={a.id} album={a} kind={i % 3 === 0 ? 'Single' : 'Album'} onPlay={playAlbum} />
+                ))}
+              </div>
+            </>
+          ) : (
+            <Section title="Recently released" sub="New music" w={184}>
+              {recentlyReleased.items.map((a) => <AlbumCard key={a.id} album={a} sub={a.year ? String(a.year) : undefined} onPlay={playAlbum} />)}
+            </Section>
+          )
+        )}
 
-        {/* Recently released */}
-        <Section title="Recently released" w={184}>
-          {[...recentlyReleased(), ...recentlyReleased()].map((a, i) => <AlbumCard key={a.id + '-' + i} album={a} sub={`${a.year}`} />)}
-        </Section>
+        {explore.items.length > 0 && (
+          <Section title="Explore from your library" w={184}>
+            {explore.items.map((a) => <AlbumCard key={a.id} album={a} onPlay={playAlbum} />)}
+          </Section>
+        )}
       </div>
     </div>
   );

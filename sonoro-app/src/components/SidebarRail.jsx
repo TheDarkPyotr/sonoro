@@ -1,10 +1,14 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import Icon from './Icon.jsx';
-import Cover, { Logo } from './Cover.jsx';
+import Art from './Art.jsx';
+import { Logo } from './Cover.jsx';
 import { usePlayer } from '../player.jsx';
 import { useStore } from '../store.jsx';
-import { playlists } from '../data.js';
+import { playlists as playlistsApi } from '../api/playlists.js';
+import { favorites } from '../api/favorites.js';
+import { imageUrl } from '../api/library.js';
+import { useAsync } from '../hooks/useAsync.js';
 
 const LS_KEY = 'sonoro_nav_expanded';
 const LS_W = 'sonoro_nav_width';
@@ -28,8 +32,16 @@ const FILTERS = ['All', 'Playlists', 'Albums', 'Artists'];
 
 export default function SidebarRail() {
   const nav = useNavigate();
-  const { toggleQueue, queueOpen, current, isPlaying, queue } = usePlayer();
-  const { folders, addFolder, userPlaylists, openPlaylistEditor, theme, setTheme } = useStore();
+  const { toggleQueue, queueOpen, queue } = usePlayer();
+  const { folders, addFolder, openPlaylistEditor, theme, setTheme, playlistsVersion, favoritesVersion } = useStore();
+
+  // Real playlists from the server; refetched when a playlist is created/deleted (FR-001).
+  const { data: plPage } = useAsync(() => playlistsApi.list(), [playlistsVersion]);
+  const userPlaylists = useMemo(() => plPage?.items || [], [plPage]);
+
+  // Liked-songs count for the pinned smart playlist; refetched on any like/unlike (feature 006).
+  const { data: likedTracks } = useAsync(() => favorites.listTracks(), [favoritesVersion]);
+  const likedCount = likedTracks?.length;
 
   const [exp, setExp] = useState(() => {
     try { return JSON.parse(localStorage.getItem(LS_KEY)) ?? true; } catch { return true; }
@@ -45,6 +57,7 @@ export default function SidebarRail() {
   const [addOpen, setAddOpen] = useState(false);
   const [anchor, setAnchor] = useState(null);
   const addRef = useRef(null);
+  const menuRef = useRef(null);
 
   useEffect(() => { localStorage.setItem(LS_KEY, JSON.stringify(exp)); }, [exp]);
   useEffect(() => { localStorage.setItem(LS_W, JSON.stringify(width)); }, [width]);
@@ -76,7 +89,15 @@ export default function SidebarRail() {
 
   useEffect(() => {
     if (!addOpen) return;
-    const onClick = (e) => { if (addRef.current && !addRef.current.contains(e.target)) setAddOpen(false); };
+    // Close only when the click is outside BOTH the trigger and the popover. The popover is
+    // rendered (position:fixed) outside `addRef`, so without the menuRef check a `mousedown`
+    // on a menu item would close it before the item's `click` fires — and create never runs.
+    const onClick = (e) => {
+      const t = e.target;
+      const inTrigger = addRef.current && addRef.current.contains(t);
+      const inMenu = menuRef.current && menuRef.current.contains(t);
+      if (!inTrigger && !inMenu) setAddOpen(false);
+    };
     const onKey = (e) => e.key === 'Escape' && setAddOpen(false);
     window.addEventListener('mousedown', onClick);
     window.addEventListener('keydown', onKey);
@@ -85,17 +106,14 @@ export default function SidebarRail() {
 
   // playlists shown in the library list (filter + search + sort)
   const library = useMemo(() => {
-    let list = [...userPlaylists, ...playlists];
-    if (find.trim()) list = list.filter((p) => p.title.toLowerCase().includes(find.trim().toLowerCase()));
-    if (sortAZ) list = [...list].sort((a, b) => a.title.localeCompare(b.title));
+    let list = [...userPlaylists];
+    if (find.trim()) list = list.filter((p) => p.name.toLowerCase().includes(find.trim().toLowerCase()));
+    if (sortAZ) list = [...list].sort((a, b) => a.name.localeCompare(b.name));
     return list;
   }, [userPlaylists, find, sortAZ]);
 
   const showPlaylists = filter === 'All' || filter === 'Playlists';
   const showFolders = filter === 'All' || filter === 'Playlists';
-
-  // "playing from" indicator
-  const activeIn = (ids) => isPlaying && ids?.includes(current.id);
 
   const openAdd = () => {
     const r = addRef.current.getBoundingClientRect();
@@ -190,7 +208,7 @@ export default function SidebarRail() {
               <span className="nv-row__art nv-row__art--liked"><Icon name="heartFill" size={18} /></span>
               <span className="nv-row__meta">
                 <span className="nv-row__title">Liked Songs</span>
-                <span className="nv-row__sub"><Icon name="pin" size={11} /> Playlist · auto</span>
+                <span className="nv-row__sub"><Icon name="pin" size={11} /> Playlist · {likedCount != null ? `${likedCount} songs` : 'auto'}</span>
               </span>
             </NavLink>
           )}
@@ -207,19 +225,17 @@ export default function SidebarRail() {
           ))}
 
           {/* playlists */}
-          {showPlaylists && library.map((p) => {
-            const playing = activeIn(p.trackIds);
-            return (
-              <NavLink key={p.id} to={`/playlist/${p.id}`} className={({ isActive }) => 'nv-row' + (isActive ? ' nv-row--active' : '')} data-tip={p.title}>
-                <span className="nv-row__art"><Cover seed={p.seed} kind="playlist" round={8} style={{ width: 44, height: 44 }} /></span>
-                <span className="nv-row__meta">
-                  <span className="nv-row__title" style={playing ? { color: 'var(--acc)' } : undefined}>{p.title}</span>
-                  <span className="nv-row__sub">Playlist · {p.trackIds.length} songs</span>
-                </span>
-                {playing && <span className="nv-eq"><i /><i /><i /></span>}
-              </NavLink>
-            );
-          })}
+          {showPlaylists && library.map((p) => (
+            <NavLink key={p.id} to={`/playlist/${p.id}`} className={({ isActive }) => 'nv-row' + (isActive ? ' nv-row--active' : '')} data-tip={p.name}>
+              <span className="nv-row__art">
+                <Art src={p.hasPrimaryImage ? imageUrl(p.id, { maxWidth: 88 }) : null} alt="" round={8} style={{ width: 44, height: 44 }} />
+              </span>
+              <span className="nv-row__meta">
+                <span className="nv-row__title">{p.name}</span>
+                <span className="nv-row__sub">Playlist{p.trackCount != null ? ` · ${p.trackCount} songs` : ''}</span>
+              </span>
+            </NavLink>
+          ))}
 
           {filter === 'Albums' && <div className="nv-empty">Browse albums in <NavLink to="/music" style={{ color: 'var(--acc)' }}>Discover</NavLink>.</div>}
           {filter === 'Artists' && <div className="nv-empty">Your followed artists appear here.</div>}
@@ -246,7 +262,7 @@ export default function SidebarRail() {
 
       {/* create popover (fixed → visible even when collapsed) */}
       {addOpen && anchor && (
-        <div className="add-menu" role="menu" style={{ position: 'fixed', left: anchor.left, top: anchor.top, width: anchor.width }}>
+        <div ref={menuRef} className="add-menu" role="menu" style={{ position: 'fixed', left: anchor.left, top: anchor.top, width: anchor.width }}>
           <button className="add-menu__item" onClick={() => onCreate('playlist')}>
             <Icon name="music" size={17} />
             <div><div className="add-menu__title">Playlist</div><div className="add-menu__sub">Build a list of tracks</div></div>

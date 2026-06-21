@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import Icon from '../components/Icon.jsx';
 import { useStore } from '../store.jsx';
+import { useAuth } from '../auth/AuthProvider.jsx';
 
 const THEMES = [
   { id: 'sonoro', name: 'Sonoro', desc: 'Warm dark · lime accent' },
@@ -32,7 +33,15 @@ function Toggle({ on, onClick }) {
 
 export default function Settings() {
   const { theme, setTheme } = useStore();
+  const { user, server, logout } = useAuth();
+  const [signingOut, setSigningOut] = useState(false);
   const [panel, setPanel] = useState('appearance');
+
+  const signOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    await logout(); // AuthProvider clears state and routes back to the connect flow.
+  };
   const [cross, setCross] = useState(5);
   const [t, setT] = useState({ gapless: true, normalize: true, autoplay: false });
   const [accent, setAccent] = useState('Lime');
@@ -127,7 +136,27 @@ export default function Settings() {
           </>
         )}
 
-        {!['playback', 'appearance'].includes(panel) && (
+        {panel === 'account' && (
+          <>
+            <h2 className="display" style={{ fontWeight: 600, fontSize: 24, margin: '0 0 24px' }}>Account</h2>
+            <div className="form-row">
+              <div><div className="form-row__label">Signed in as</div><div className="form-row__hint">Your Jellyfin account on this server</div></div>
+              <span style={{ color: 'var(--text)', fontSize: 14, fontWeight: 600 }}>{user?.name || '—'}</span>
+            </div>
+            <div className="form-row">
+              <div><div className="form-row__label">Server</div><div className="form-row__hint">{server?.baseUrl || ''}</div></div>
+              <span style={{ color: 'var(--text)', fontSize: 14 }}>{server?.serverName || '—'}</span>
+            </div>
+            <div className="form-row" style={{ borderBottom: 'none' }}>
+              <div><div className="form-row__label">Sign out</div><div className="form-row__hint">Revokes this device's access and returns you to sign-in</div></div>
+              <button className="btn btn--ghost" onClick={signOut} disabled={signingOut} style={{ height: 40, opacity: signingOut ? 0.7 : 1 }}>
+                {signingOut ? 'Signing out…' : <>Sign out <Icon name="arrowRight" size={15} /></>}
+              </button>
+            </div>
+          </>
+        )}
+
+        {!['playback', 'appearance', 'account'].includes(panel) && (
           <>
             <h2 className="display" style={{ fontWeight: 600, fontSize: 24, margin: '0 0 14px', textTransform: 'capitalize' }}>{NAV.find((n) => n[0] === panel)[2]}</h2>
             <p style={{ color: 'var(--muted)', fontSize: 14, lineHeight: 1.6, maxWidth: 460 }}>
